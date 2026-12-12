@@ -25,7 +25,7 @@ def paragraph(parent, text, kind):
         word(props, "pageBreakBefore")
     word(props, "spacing", before=0, after=0, line=360, lineRule="auto")
     indent = {"body": {"firstLine": 720}, "entry": {"left": 720, "hanging": 720},
-              "quote": {"left": 720}}.get(kind)
+              "quote": {"left": 720}, "quote-continuation": {"left": 720, "firstLine": 360}}.get(kind)
     if indent:
         word(props, "ind", **indent)
     align = {"title": "center", "works-title": "center", "header": "right"}.get(kind, "left")
@@ -57,6 +57,22 @@ def required_string(value):
     if not isinstance(value, str) or not value.strip():
         raise ValueError("Empty or invalid text field")
     return value
+
+
+def body_paragraphs(entries):
+    for entry in entries:
+        if isinstance(entry, str):
+            yield "body", required_string(entry)
+            continue
+        if not isinstance(entry, dict) or set(entry) != {"quote"}:
+            raise ValueError("Expected a paragraph or quote object")
+        parts = entry["quote"]
+        if isinstance(parts, str):
+            parts = [parts]
+        if not isinstance(parts, list) or not parts:
+            raise ValueError("A block quote needs at least one paragraph")
+        for index, part in enumerate(parts):
+            yield "quote-continuation" if index else "quote", required_string(part)
 
 
 REVIEW_ITEMS = {
@@ -102,12 +118,9 @@ def build(data, output, mode="auto"):
     for line in [f"{name} / {number}", "Professor Hsinya Huang", "English Short Stories, Zen Koans, and Critical Reading (ESP)", "22 December 2026"]:
         paragraph(content, line, "heading")
     paragraph(content, title, "title")
-    paragraphs = []
-    for entry in body:
-        quote = isinstance(entry, dict) and set(entry) == {"quote"}
-        value = required_string(entry["quote"] if quote else entry)
-        paragraph(content, value, "quote" if quote else "body")
-        paragraphs.append(value)
+    paragraphs = list(body_paragraphs(body))
+    for kind, value in paragraphs:
+        paragraph(content, value, kind)
     if works:
         paragraph(content, "Works Cited" if len(works) > 1 else "Work Cited", "works-title")
     for entry in works:
@@ -129,7 +142,7 @@ def build(data, output, mode="auto"):
     parts = {"[Content_Types].xml": types, "_rels/.rels": relationships([("rId1", "officeDocument", "word/document.xml")]),
              "word/document.xml": document, "word/header1.xml": header,
              "word/_rels/document.xml.rels": relationships([("rIdHeader", "header", "header1.xml")])}
-    count = len(" ".join(paragraphs).split())
+    count = sum(len(value.split()) for _, value in paragraphs)
     print(f"正文估算 {count:,} 字（只計正文與其引文）。")
     if count < 1500:
         gaps.append(f"距離 1,500 字下限仍差 {1500-count:,} 字")
@@ -158,7 +171,7 @@ def build(data, output, mode="auto"):
         for tree in [doc, hdr]:
             for para in tree.findall(".//w:p", ns):
                 spacing = para.find("w:pPr/w:spacing", ns)
-                if spacing is None or spacing.get(f"{{{W}}}line") != "360":
+                if spacing is None or (spacing.get(f"{{{W}}}line"), spacing.get(f"{{{W}}}lineRule")) != ("360", "auto"):
                     raise ValueError("Word 行距驗證失敗")
             for run in tree.findall(".//w:r", ns):
                 font = run.find("w:rPr/w:rFonts", ns)
@@ -173,12 +186,13 @@ def build(data, output, mode="auto"):
                 or page is None or page.get(f"{{{W}}}instr", "").strip() != "PAGE"):
             raise ValueError("Word 邊界或頁碼驗證失敗")
         saved = doc.findall("w:body/w:p", ns)
-        for para, entry in zip(saved[5:], body):
-            field = "left" if isinstance(entry, dict) else "firstLine"
+        for para, (kind, _) in zip(saved[5:], paragraphs):
             indent = para.find("w:pPr/w:ind", ns)
-            if indent is None or indent.get(f"{{{W}}}{field}") != "720":
+            expected = {"body": {"firstLine": "720"}, "quote": {"left": "720"},
+                        "quote-continuation": {"left": "720", "firstLine": "360"}}[kind]
+            if indent is None or indent.attrib != {f"{{{W}}}{k}": v for k, v in expected.items()}:
                 raise ValueError("正文縮排驗證失敗")
-        for para in saved[6 + len(body):]:
+        for para in saved[6 + len(paragraphs):]:
             indent = para.find("w:pPr/w:ind", ns)
             if indent is None or indent.get(f"{{{W}}}hanging") != "720":
                 raise ValueError("書目縮排驗證失敗")
