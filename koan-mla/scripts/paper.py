@@ -59,11 +59,44 @@ def required_string(value):
     return value
 
 
-def build(data, output):
-    name, number, surname, title = [required_string(data[k]) for k in ("name", "student_number", "surname", "title")]
-    body, works = data["body"], data["works"]
-    if not all(isinstance(items, list) and items for items in (body, works)):
-        raise ValueError("body and works must each be a nonempty array")
+REVIEW_ITEMS = {
+    "selection": "選文搭配",
+    "evidence": "兩個文本的具體證據與引文核對",
+    "comparison": "比較分析",
+    "reflection": "結論的個人事件",
+    "citations": "文內引用與書目對應",
+}
+
+
+def build(data, output, mode="auto"):
+    gaps, pending = [], []
+    heading = []
+    for key, label in [("name", "英文全名"), ("student_number", "學號"),
+                       ("surname", "頁首姓氏"), ("title", "英文標題")]:
+        value = data.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(f"{key} must be text")
+        if not value.strip():
+            gaps.append(label)
+        heading.append(value.strip())
+    name, number, surname, title = heading
+    body, works = data["body"], data.get("works", [])
+    if not isinstance(body, list) or not body or not isinstance(works, list):
+        raise ValueError("Provide body paragraphs and a works array")
+    works = [required_string(entry) for entry in works]
+    if not works:
+        gaps.append("缺少書目")
+    review = data.get("review", {})
+    if not isinstance(review, dict):
+        raise ValueError("review must be an object")
+    for key, label in REVIEW_ITEMS.items():
+        state = review.get(key, "pending")
+        if state == "missing":
+            gaps.append(label)
+        elif state == "pending":
+            pending.append(label)
+        elif state != "ok":
+            raise ValueError(f"Invalid review status for {key}")
     document = ET.Element(f"{{{W}}}document")
     content = word(document, "body")
     for line in [f"{name} / {number}", "Professor Hsinya Huang", "English Short Stories, Zen Koans, and Critical Reading (ESP)", "22 December 2026"]:
@@ -75,7 +108,8 @@ def build(data, output):
         value = required_string(entry["quote"] if quote else entry)
         paragraph(content, value, "quote" if quote else "body")
         paragraphs.append(value)
-    paragraph(content, "Works Cited" if len(works) > 1 else "Work Cited", "works-title")
+    if works:
+        paragraph(content, "Works Cited" if len(works) > 1 else "Work Cited", "works-title")
     for entry in works:
         paragraph(content, required_string(entry), "entry")
     section = word(content, "sectPr")
@@ -95,6 +129,21 @@ def build(data, output):
     parts = {"[Content_Types].xml": types, "_rels/.rels": relationships([("rId1", "officeDocument", "word/document.xml")]),
              "word/document.xml": document, "word/header1.xml": header,
              "word/_rels/document.xml.rels": relationships([("rIdHeader", "header", "header1.xml")])}
+    count = len(" ".join(paragraphs).split())
+    print(f"正文估算 {count:,} 字（只計正文與其引文）。")
+    if count < 1500:
+        gaps.append(f"距離 1,500 字下限仍差 {1500-count:,} 字")
+    elif count > 2000:
+        gaps.append(f"超過 2,000 字上限 {count-2000:,} 字")
+    for label, items in [("確定缺口", gaps), ("待確認", pending)]:
+        if items:
+            print(f"{label}：" + "、".join(items))
+    if mode == "final" and (gaps or pending):
+        raise ValueError("正式版尚未輸出。請先補足缺口並核對待確認項目。")
+    draft = mode == "draft" or bool(gaps or pending)
+    output = Path(output)
+    if draft and not output.stem.endswith("-草稿"):
+        output = output.with_name(output.stem + "-草稿" + output.suffix)
     with ZipFile(output, "x", ZIP_DEFLATED) as archive:
         for path, element in parts.items():
             archive.writestr(path, ET.tostring(element, encoding="utf-8", xml_declaration=True))
@@ -103,13 +152,47 @@ def build(data, output):
             raise ValueError("Invalid DOCX data")
         for path in parts:
             ET.fromstring(archive.read(path))
-    count = len(" ".join(paragraphs).split())
-    print(f"Body word estimate: {count}. Course range: 1500–2000. Verify selected body text in Word.")
+        ns = {"w": W}
+        doc = ET.fromstring(archive.read("word/document.xml"))
+        hdr = ET.fromstring(archive.read("word/header1.xml"))
+        for tree in [doc, hdr]:
+            for para in tree.findall(".//w:p", ns):
+                spacing = para.find("w:pPr/w:spacing", ns)
+                if spacing is None or spacing.get(f"{{{W}}}line") != "360":
+                    raise ValueError("Word 行距驗證失敗")
+            for run in tree.findall(".//w:r", ns):
+                font = run.find("w:rPr/w:rFonts", ns)
+                size = run.find("w:rPr/w:sz", ns)
+                if (font is None or font.get(f"{{{W}}}ascii") != "Times New Roman"
+                        or size is None or size.get(f"{{{W}}}val") != "24"):
+                    raise ValueError("Word 字體或字級驗證失敗")
+        margins = doc.find(".//w:pgMar", ns)
+        page = hdr.find(".//w:fldSimple", ns)
+        if (margins is None or any(margins.get(f"{{{W}}}{side}") != "1440"
+                                   for side in ("top", "bottom", "left", "right"))
+                or page is None or page.get(f"{{{W}}}instr", "").strip() != "PAGE"):
+            raise ValueError("Word 邊界或頁碼驗證失敗")
+        saved = doc.findall("w:body/w:p", ns)
+        for para, entry in zip(saved[5:], body):
+            field = "left" if isinstance(entry, dict) else "firstLine"
+            indent = para.find("w:pPr/w:ind", ns)
+            if indent is None or indent.get(f"{{{W}}}{field}") != "720":
+                raise ValueError("正文縮排驗證失敗")
+        for para in saved[6 + len(body):]:
+            indent = para.find("w:pPr/w:ind", ns)
+            if indent is None or indent.get(f"{{{W}}}hanging") != "720":
+                raise ValueError("書目縮排驗證失敗")
+    print(f"已核對 Word 字體、行距、邊界、縮排及頁碼。輸出：{output}")
+    return output
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--mode", choices=["auto", "draft", "final"], default="auto")
     args = parser.parse_args()
-    build(json.loads(args.input.read_text(encoding="utf-8")), args.output)
+    try:
+        build(json.loads(args.input.read_text(encoding="utf-8")), args.output, args.mode)
+    except (ValueError, KeyError, FileExistsError) as error:
+        parser.exit(1, f"{error}\n")
