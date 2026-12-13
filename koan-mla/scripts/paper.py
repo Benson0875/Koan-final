@@ -1,4 +1,4 @@
-"""Build an ESP submission from author-approved paragraphs. Python 3, offline."""
+"""Format existing, independently written ESP text without AI or content review. Python 3, offline."""
 import argparse
 import json
 import re
@@ -18,7 +18,7 @@ def word(parent, tag, **attrs):
     return ET.SubElement(parent, f"{{{W}}}{tag}", {f"{{{W}}}{k}": str(v) for k, v in attrs.items()})
 
 
-def paragraph(parent, text, kind):
+def paragraph(parent, text, kind, *, italic_markup=False):
     p = word(parent, "p")
     props = word(p, "pPr")
     if kind == "works-title":
@@ -30,13 +30,14 @@ def paragraph(parent, text, kind):
         word(props, "ind", **indent)
     align = {"title": "center", "works-title": "center", "header": "right"}.get(kind, "left")
     word(props, "jc", val=align)
-    for fragment in re.split(r"(\*[^*]+\*)", text):
+    fragments = re.split(r"(\*[^*]+\*)", text) if italic_markup else [text]
+    for fragment in fragments:
         if not fragment:
             continue
         run = word(p, "r")
         rp = word(run, "rPr")
         word(rp, "rFonts", ascii="Times New Roman", hAnsi="Times New Roman", eastAsia="Times New Roman", cs="Times New Roman")
-        if fragment.startswith("*") and fragment.endswith("*") and len(fragment) > 2:
+        if italic_markup and fragment.startswith("*") and fragment.endswith("*") and len(fragment) > 2:
             word(rp, "i")
             fragment = fragment[1:-1]
         word(rp, "sz", val=24)
@@ -75,56 +76,33 @@ def body_paragraphs(entries):
             yield "quote-continuation" if index else "quote", required_string(part)
 
 
-REVIEW_ITEMS = {
-    "selection": "選文搭配",
-    "evidence": "兩個文本的具體證據與引文核對",
-    "comparison": "比較分析",
-    "reflection": "結論的個人事件",
-    "citations": "文內引用與書目對應",
-}
-
-
 def build(data, output, mode="auto"):
-    gaps, pending = [], []
+    italic_markup = data.get("italic_markup", False)
+    if not isinstance(italic_markup, bool):
+        raise ValueError("italic_markup must be true or false")
     heading = []
-    for key, label in [("name", "英文全名"), ("student_number", "學號"),
-                       ("surname", "頁首姓氏"), ("title", "英文標題")]:
+    for key in ("name", "student_number", "surname", "title"):
         value = data.get(key, "")
         if not isinstance(value, str):
             raise ValueError(f"{key} must be text")
-        if not value.strip():
-            gaps.append(label)
-        heading.append(value.strip())
+        heading.append(value)
     name, number, surname, title = heading
     body, works = data["body"], data.get("works", [])
     if not isinstance(body, list) or not body or not isinstance(works, list):
         raise ValueError("Provide body paragraphs and a works array")
     works = [required_string(entry) for entry in works]
-    if not works:
-        gaps.append("缺少書目")
-    review = data.get("review", {})
-    if not isinstance(review, dict):
-        raise ValueError("review must be an object")
-    for key, label in REVIEW_ITEMS.items():
-        state = review.get(key, "pending")
-        if state == "missing":
-            gaps.append(label)
-        elif state == "pending":
-            pending.append(label)
-        elif state != "ok":
-            raise ValueError(f"Invalid review status for {key}")
     document = ET.Element(f"{{{W}}}document")
     content = word(document, "body")
     for line in [f"{name} / {number}", "Professor Hsinya Huang", "English Short Stories, Zen Koans, and Critical Reading (ESP)", "22 December 2026"]:
         paragraph(content, line, "heading")
-    paragraph(content, title, "title")
+    paragraph(content, title, "title", italic_markup=italic_markup)
     paragraphs = list(body_paragraphs(body))
     for kind, value in paragraphs:
-        paragraph(content, value, kind)
+        paragraph(content, value, kind, italic_markup=italic_markup)
     if works:
         paragraph(content, "Works Cited" if len(works) > 1 else "Work Cited", "works-title")
     for entry in works:
-        paragraph(content, required_string(entry), "entry")
+        paragraph(content, entry, "entry", italic_markup=italic_markup)
     section = word(content, "sectPr")
     header_ref = word(section, "headerReference", type="default")
     header_ref.set(f"{{{R}}}id", "rIdHeader")
@@ -144,18 +122,8 @@ def build(data, output, mode="auto"):
              "word/_rels/document.xml.rels": relationships([("rIdHeader", "header", "header1.xml")])}
     count = sum(len(value.split()) for _, value in paragraphs)
     print(f"正文估算 {count:,} 字（只計正文與其引文）。")
-    if count < 1500:
-        gaps.append(f"距離 1,500 字下限仍差 {1500-count:,} 字")
-    elif count > 2000:
-        gaps.append(f"超過 2,000 字上限 {count-2000:,} 字")
-    for label, items in [("確定缺口", gaps), ("待確認", pending)]:
-        if items:
-            print(f"{label}：" + "、".join(items))
-    if mode == "final" and (gaps or pending):
-        raise ValueError("正式版尚未輸出。請先補足缺口並核對待確認項目。")
-    draft = mode == "draft" or bool(gaps or pending)
     output = Path(output)
-    if draft and not output.stem.endswith("-草稿"):
+    if mode == "draft" and not output.stem.endswith("-草稿"):
         output = output.with_name(output.stem + "-草稿" + output.suffix)
     with ZipFile(output, "x", ZIP_DEFLATED) as archive:
         for path, element in parts.items():
@@ -204,7 +172,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--mode", choices=["auto", "draft", "final"], default="auto")
+    parser.add_argument("--mode", choices=["auto", "draft", "final"], default="auto",
+                        help="Legacy filenames: draft adds a suffix; no mode evaluates content.")
     args = parser.parse_args()
     try:
         build(json.loads(args.input.read_text(encoding="utf-8")), args.output, args.mode)
