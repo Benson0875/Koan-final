@@ -1,6 +1,6 @@
 # 設計來源的取捨
 
-這些連結用於設計寫作流程；論文書目只列學生實際引用的作品。影片依提供的搜尋連結中的影片 ID 辨識。
+這是原寫作教練的設計紀錄，供通用版追溯方法。本課 AI 用途一律依教授公告，只限學生自寫英文的拼字與文法校對。以下資料不構成作業授權。影片依提供的搜尋連結中的影片 ID 辨識。
 
 - 辨識大量重複、缺少可驗證資訊的內容。 [signals.tw/articles/what-is-ai-slop/](https://signals.tw/articles/what-is-ai-slop/)
 - 可見內容聚焦職場審核成本，僅採作者應能核對修稿的原則。 [cw.com.tw/article/5140205](https://www.cw.com.tw/article/5140205)
@@ -21,7 +21,7 @@
 - 未取得可核實影片內容。 [youtube.com/watch?v=yuToKYHsAYA](https://www.youtube.com/watch?v=yuToKYHsAYA)
 - 採用先釐清再進行的提問順序。 [github.com/obra/superpowers](https://github.com/obra/superpowers)
 - 採用來源、解讀、待查三者分開的審閱。 [github.com/WenyuChiou/academic-writing-skills](https://github.com/WenyuChiou/academic-writing-skills)
-- 參考分層審稿，評分改依本課 PDF。 [github.com/claesbackman/AI-research-feedback](https://github.com/claesbackman/AI-research-feedback)
+- 通用版參考分層審稿，僅在該任務允許時使用其評分表。 [github.com/claesbackman/AI-research-feedback](https://github.com/claesbackman/AI-research-feedback)
 - 參考文字品質檢查，保留作者語氣。 [github.com/petergyang/no-ai-slop](https://github.com/petergyang/no-ai-slop)
 - 辨識過度修飾，不作整篇自動改寫。 [github.com/blader/humanizer](https://github.com/blader/humanizer)
 - 參考最小文法修正，無外部送稿。 [github.com/languagetool-org/languagetool](https://github.com/languagetool-org/languagetool)
